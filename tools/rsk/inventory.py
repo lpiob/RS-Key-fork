@@ -91,11 +91,9 @@ def _ccid_records():
 
 
 def _hid_records():
-    """One record per FIDO HID device (usage page 0xF1D0)."""
+    """One record per discoverable FIDO HID device."""
     out = []
-    for info in ctaphid.hid.enumerate():
-        if info.get("usage_page") != 0xF1D0:
-            continue
+    for info in ctaphid.enumerate_fido():
         rec = {"product": info.get("product_string"),
                "bcd_device": f"0x{info.get('release_number', 0):04x}"}
         dev = ctaphid.hid.device()

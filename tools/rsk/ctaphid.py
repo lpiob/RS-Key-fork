@@ -22,6 +22,9 @@ from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 REPORT_LEN = 64
 CTAPHID_INIT = 0x86
 CTAPHID_CBOR = 0x90
+FIDO_USAGE_PAGE = 0xF1D0
+INIT_TIMEOUT_MS = 2000
+PROBE_TIMEOUT_MS = 250
 
 
 def _hdr(major, n):
@@ -98,28 +101,71 @@ def decode(b):
     return _dec(b, 0)[0]
 
 
+def _probe_ctaphid_info(info, timeout_ms=PROBE_TIMEOUT_MS):
+    """Best-effort CTAPHID probe for backends that don't expose usage_page."""
+    path = info.get("path")
+    if path is None:
+        return False
+    dev = hid.device()
+    try:
+        dev.open_path(path)
+        ctaphid_init(dev, timeout_ms=timeout_ms)
+        return True
+    except Exception:
+        return False
+    finally:
+        try:
+            dev.close()
+        except Exception:
+            pass
+
+
+def enumerate_fido():
+    """Return HID entries that look like CTAPHID interfaces.
+
+    Preferred path is the standard usage page 0xF1D0. Some Linux hidapi builds
+    report usage_page=0 for every interface; in that case we fall back to a
+    short CTAPHID INIT probe.
+    """
+    infos = list(hid.enumerate())
+    strict = [d for d in infos if d.get("usage_page") == FIDO_USAGE_PAGE]
+    if strict:
+        return strict
+
+    out, seen = [], set()
+    for info in infos:
+        path = info.get("path")
+        if path is None or path in seen:
+            continue
+        seen.add(path)
+        if _probe_ctaphid_info(info):
+            out.append(info)
+    return out
+
+
 def find():
-    for d in hid.enumerate():
-        if d.get("usage_page") == 0xF1D0:
-            return d
-    return None
+    infos = enumerate_fido()
+    return infos[0] if infos else None
 
 
 def write(dev, payload):
     dev.write(b"\x00" + payload + b"\x00" * (REPORT_LEN - len(payload)))
 
 
-def read(dev):
+def read(dev, timeout_ms=20000):
     # 20s: absorbs flash-GC stalls during long ops (reset / resident
     # makeCredential) — the device sends one upfront keepalive, not a stream.
-    return bytes(dev.read(REPORT_LEN, 20000))
+    return bytes(dev.read(REPORT_LEN, timeout_ms))
 
 
-def ctaphid_init(dev):
+def ctaphid_init(dev, timeout_ms=INIT_TIMEOUT_MS):
     """CTAPHID INIT with a random nonce; returns the 4-byte channel id."""
-    write(dev, b"\xff\xff\xff\xff" + bytes([CTAPHID_INIT, 0, 8]) + os.urandom(8))
-    r = read(dev)
-    assert r[4] == CTAPHID_INIT
+    nonce = os.urandom(8)
+    write(dev, b"\xff\xff\xff\xff" + bytes([CTAPHID_INIT, 0, 8]) + nonce)
+    r = read(dev, timeout_ms=timeout_ms)
+    assert len(r) >= 19, "short INIT response"
+    assert r[4] == CTAPHID_INIT, f"cmd {r[4]:#x}"
+    assert r[7:15] == nonce, "INIT nonce mismatch"
     return bytes(r[15:19])
 
 

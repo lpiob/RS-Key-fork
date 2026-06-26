@@ -82,7 +82,7 @@ def connect_fido():
 
     info = ctaphid.find()
     if not info:
-        die("no FIDO HID device found (usage page 0xF1D0)")
+        die("no FIDO HID device found (CTAPHID interface unreachable)")
     dev = ctaphid.hid.device()
     dev.open_path(info["path"])
     return dev, ctaphid.ctaphid_init(dev)
