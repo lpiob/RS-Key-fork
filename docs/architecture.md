@@ -113,11 +113,14 @@ reader name.
 
 ## User presence
 
-One presence button (BOOTSEL by default, or `PRESENCE_PIN`), shared by all 
-applets through a `UserPresence` trait the firmware implements once: FIDO 
-operations, OpenPGP UIF, PIV touch policies, OATH touch accounts, and OTP slot 
-typing (1–4 presses select the slot) all gate on it. The no-touch build 
-(`--features no-touch`) auto-confirms — for test rigs, not for daily use.
+One presence button (BOOTSEL by default, or `PRESENCE_PIN`), shared by all
+applets through a `UserPresence` trait the firmware implements once: FIDO
+operations, OpenPGP UIF, PIV touch policies, OATH touch accounts, and OTP slot
+typing (1–4 presses select the slot) all gate on it. A physical touch seeds a
+build-configurable UP cache window (`UP_CACHE_WINDOW_SECS`, default 30 minutes);
+requests inside the window auto-confirm, and only another physical touch
+refreshes the window. The no-touch build (`--features no-touch`) auto-confirms
+everything — for test rigs, not for daily use.
 
 ## Provenance
 

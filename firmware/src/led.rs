@@ -14,6 +14,8 @@
 //! `none` (no indicator).
 
 use core::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+#[cfg(all(not(led_kind = "none"), not(feature = "no-touch")))]
+use core::sync::atomic::AtomicU16;
 
 #[cfg(not(led_kind = "none"))]
 use embassy_time::{Duration, Instant, Timer};
@@ -78,6 +80,16 @@ const COLOR_GREEN: u8 = 2;
 #[allow(dead_code)]
 const COLOR_BLUE: u8 = 3;
 const COLOR_YELLOW: u8 = 4;
+
+// One-shot "cached UP" indicator: for a brief window after a presence cache hit,
+// render a fixed cyan flash so auto-confirmed requests are visually distinct from
+// physically confirmed ones.
+#[cfg(all(not(led_kind = "none"), not(feature = "no-touch")))]
+const CACHED_UP_HINT_TICKS: u16 = 30; // 30 * 5 ms = 150 ms
+#[cfg(all(not(led_kind = "none"), not(feature = "no-touch")))]
+const CACHED_UP_COLOR: u8 = 6; // cyan
+#[cfg(all(not(led_kind = "none"), not(feature = "no-touch")))]
+const CACHED_UP_BRIGHTNESS: u8 = 48;
 
 /// Fixed blink timing per status `(on_ms, off_ms)` — only color and brightness
 /// are configurable. Indexed by the `STATUS_*` constants.
@@ -153,6 +165,9 @@ static STATUS_SPEED: [AtomicU8; N_STATUS] = [
     AtomicU8::new(DEFAULT_SPEED[STATUS_TOUCH as usize]),
     AtomicU8::new(DEFAULT_SPEED[STATUS_BOOT as usize]),
 ];
+/// Remaining LED ticks for the one-shot cached-UP indicator.
+#[cfg(all(not(led_kind = "none"), not(feature = "no-touch")))]
+static CACHED_UP_HINT: AtomicU16 = AtomicU16::new(0);
 /// WS2812 wire r/g swap, read live by the addressable render task. Seeds from the
 /// `LED_ORDER` build flag (`grb` → swap red↔green, `rgb` → passthrough) and is
 /// overridden at boot by the phy record's order tag via [`set_rg_swap`]. embassy's
@@ -189,6 +204,17 @@ pub fn set_runtime_leds(n: u8) {
 pub fn set_status(idx: u8) {
     LED_STATUS.store(idx, Ordering::Relaxed);
 }
+
+/// Trigger the one-shot cached-UP LED hint (called by `presence` when a request is
+/// confirmed from the cache, i.e. no physical press).
+#[cfg(all(not(led_kind = "none"), not(feature = "no-touch")))]
+pub fn indicate_cached_up() {
+    CACHED_UP_HINT.store(CACHED_UP_HINT_TICKS, Ordering::Relaxed);
+}
+
+#[cfg(not(all(not(led_kind = "none"), not(feature = "no-touch"))))]
+#[allow(dead_code)]
+pub fn indicate_cached_up() {}
 
 /// The active status index — saved/restored around a touch wait by `presence`.
 #[cfg_attr(feature = "no-touch", allow(dead_code))]
@@ -307,6 +333,31 @@ fn color_rgb(color: u8, b: u8) -> RGB8 {
     RGB8 { r, g, b: bl }
 }
 
+/// If the cached-UP one-shot hint is active, consume one tick and return its
+/// color; otherwise return `None`.
+#[cfg(all(not(led_kind = "none"), not(feature = "no-touch")))]
+fn cached_up_hint_color() -> Option<RGB8> {
+    if CACHED_UP_HINT
+        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
+        .is_ok()
+    {
+        Some(color_rgb(CACHED_UP_COLOR, CACHED_UP_BRIGHTNESS))
+    } else {
+        None
+    }
+}
+
+/// Fill the connected LEDs with one solid colour.
+#[cfg(all(not(led_kind = "none"), not(feature = "no-touch")))]
+fn broadcast_color(c: RGB8) -> [RGB8; MAX_LEDS] {
+    let n = runtime_leds() as usize;
+    let mut buf = [RGB8::default(); MAX_LEDS];
+    for led in &mut buf[..n] {
+        *led = c;
+    }
+    buf
+}
+
 /// Tracks the blink phase and yields the colour to show each tick — shared by
 /// every render backend. The status, colour and brightness are re-read every
 /// tick so a mid-phase switch (touch wait, processing) recolors immediately. A
@@ -329,6 +380,10 @@ impl Blinker {
     }
 
     fn tick(&mut self) -> RGB8 {
+        #[cfg(not(feature = "no-touch"))]
+        if let Some(c) = cached_up_hint_color() {
+            return c;
+        }
         let s = (LED_STATUS.load(Ordering::Relaxed) as usize).min(N_STATUS - 1);
         let (on_ms, off_ms) = TIMING[s];
         let now = Instant::now();
@@ -577,6 +632,10 @@ pub async fn ws2812_task(mut ws2812: PioWs2812<'static, PIO0, 0, MAX_LEDS, Ws281
 /// (rather than inlined into the task) so it can be unit-tested.
 #[cfg(not(led_kind = "none"))]
 fn dispatch(s: usize, tick: u32, on_phase: &mut bool, phase_end: &mut Instant) -> [RGB8; MAX_LEDS] {
+    #[cfg(not(feature = "no-touch"))]
+    if let Some(c) = cached_up_hint_color() {
+        return broadcast_color(c);
+    }
     let effect_id = STATUS_EFFECT[s].load(Ordering::Relaxed);
     match effect_id {
         EFFECT_VAPOR => effect_vapor(s, tick),

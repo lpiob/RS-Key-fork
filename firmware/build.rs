@@ -3,8 +3,9 @@
 
 //! Build script: generates `memory.x` from the flash size, resolves the
 //! compile-time USB identity (see [`resolve_identity`]), the XOSC startup-delay
-//! multiplier, and the WS2812 LED pin, and bakes them in as `PK_*` env vars /
-//! `cfg`s that `main.rs` reads with `env!` / `#[cfg]`.
+//! multiplier, the presence-cache window, and the WS2812 LED pin, and bakes
+//! them in as `PK_*` env vars / `cfg`s that `main.rs` reads with `env!` /
+//! `#[cfg]`.
 use std::env;
 use std::fs::File;
 use std::io::Write;
@@ -76,6 +77,13 @@ fn main() {
     );
     println!("cargo:rustc-env=PK_PRESENCE_PIN={presence_pin}");
     println!("cargo:rerun-if-env-changed=PRESENCE_PIN");
+
+    // User-presence cache window (`UP_CACHE_WINDOW_SECS`, default 1800 =
+    // 30 minutes). A request within this window after a physical touch is
+    // auto-confirmed without another press. Encoded in milliseconds for `main`.
+    let up_cache_window_ms = resolve_up_cache_window_ms();
+    println!("cargo:rustc-env=PK_UP_CACHE_WINDOW_MS={up_cache_window_ms}");
+    println!("cargo:rerun-if-env-changed=UP_CACHE_WINDOW_SECS");
 
     // LED backend (default `ws2812`, the Waveshare RP2350-One). Selected at
     // compile time so only the chosen driver — and its dependencies (PIO, PWM) —
@@ -217,6 +225,21 @@ fn resolve_presence_pin() -> (bool, u8) {
         "PRESENCE_PIN={pin} out of range 0..=29 (RP2350A GPIOs)"
     );
     (true, pin)
+}
+
+/// Resolve `UP_CACHE_WINDOW_SECS` (default 1800 = 30 minutes) to milliseconds.
+/// `0` disables caching (every request requires a physical touch).
+fn resolve_up_cache_window_ms() -> u32 {
+    let raw = env::var("UP_CACHE_WINDOW_SECS").unwrap_or_else(|_| "1800".into());
+    let secs = raw
+        .trim()
+        .parse::<u32>()
+        .unwrap_or_else(|_| panic!("UP_CACHE_WINDOW_SECS={raw:?} must be a non-negative integer"));
+    assert!(
+        secs <= u32::MAX / 1000,
+        "UP_CACHE_WINDOW_SECS={secs} is too large"
+    );
+    secs * 1000
 }
 
 /// Resolve `LED_KIND` (the LED driver backend) to a known value; defaults to

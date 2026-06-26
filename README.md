@@ -109,8 +109,10 @@ cp firmware.uf2 /Volumes/RP2350/  # macOS; on Linux, the mounted RP2350 mass-sto
 ```
 
 Re-plug the board and it enumerates as a composite USB authenticator. The default
-build requires a **physical touch** (the BOOTSEL button) for FIDO operations;
-build with `--features no-touch` for a no-touch build (the automated test
+build requires a **physical touch** (the presence button: BOOTSEL by default)
+and then caches user presence for 30 minutes (configurable with
+`UP_CACHE_WINDOW_SECS`), so repeated operations within that window auto-confirm.
+Build with `--features no-touch` for a no-touch build (the automated test
 suites need it). Full walkthrough: [docs/quickstart.md](docs/quickstart.md).
 On Linux, the CCID half needs a little host setup: [docs/linux.md](docs/linux.md).
 

@@ -107,6 +107,7 @@ const fn env_u32(s: &str) -> u32 {
     acc
 }
 const XOSC_DELAY_MULT: u32 = env_u32(env!("PK_XOSC_DELAY_MULT"));
+const UP_CACHE_WINDOW_MS: u32 = env_u32(env!("PK_UP_CACHE_WINDOW_MS"));
 
 // Build-time LED defaults. The runtime `EF_PHY` record (PicoForge / `rsk hw`)
 // overrides each at boot; absent that, the LED behaves exactly as the build
@@ -531,9 +532,9 @@ async fn main(_spawner: Spawner) {
     core1::spawn(p.CORE1);
 
     let presence = if BUILD_PRESENCE_IS_GPIO {
-        BootselPresence::new_gpio(BUILD_PRESENCE_PIN)
+        BootselPresence::new_gpio(BUILD_PRESENCE_PIN, UP_CACHE_WINDOW_MS as u64)
     } else {
-        BootselPresence::new_bootsel(p.BOOTSEL)
+        BootselPresence::new_bootsel(p.BOOTSEL, UP_CACHE_WINDOW_MS as u64)
     };
     let presence_ref = PRESENCE.init(RefCell::new(presence));
     let platform_ref = RESCUE_PLATFORM.init(RefCell::new(rescue_platform::RescuePlatform));

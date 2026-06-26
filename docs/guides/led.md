@@ -69,6 +69,8 @@ A few honest details:
   default touch build; a no-touch build (`--features no-touch`) never enters it.
   The processing state still flashes during the operation either way
   ([build.md](../build.md)).
+- **Cached UP has a one-shot hint.** A UP request that is auto-confirmed from the
+  presence cache (no physical press needed) flashes a brief **cyan** pulse.
 - **Default brightness is gentle** — 16 of 255 per channel, so the indicator
   is visible without being a flashlight. Turn it up if you want.
 - **Boot is brief.** You normally see it only for the moment between power-up

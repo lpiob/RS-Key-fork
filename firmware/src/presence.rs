@@ -6,9 +6,11 @@
 //! a GPIO button is polled as active-low with an internal pull-up. The wait blocks
 //! the worker while the high-priority transports stream keepalives reporting
 //! `UPNEEDED` ([`up_pending`]). One [`BootselPresence`] serves every applet's
-//! `UserPresence` trait; a touch is required by default, and the opt-in `no-touch`
-//! feature makes `request` confirm instantly (for the automated suites, which
-//! cannot press a button).
+//! `UserPresence` trait; a successful physical touch seeds a cache window (30
+//! minutes by default), and requests inside that window auto-confirm without
+//! another press. The cache window is configurable at build time, and only a
+//! physical touch refreshes it. The opt-in `no-touch` feature makes `request`
+//! confirm instantly (for the automated suites, which cannot press a button).
 
 use core::sync::atomic::{AtomicBool, Ordering};
 
@@ -68,6 +70,13 @@ enum Outcome {
 pub struct BootselPresence {
     #[cfg_attr(feature = "no-touch", allow(dead_code))]
     button: Button,
+    /// UP cache window length in milliseconds (`UP_CACHE_WINDOW_SECS` build knob).
+    #[cfg(not(feature = "no-touch"))]
+    up_cache_window_ms: u64,
+    /// Timestamp of the most recent physically confirmed touch. Cache hits DO NOT
+    /// refresh this ("last physical touch only" policy).
+    #[cfg(not(feature = "no-touch"))]
+    last_physical_touch_ms: Option<u64>,
 }
 
 #[cfg_attr(feature = "no-touch", allow(dead_code))]
@@ -78,9 +87,15 @@ enum Button {
 
 impl BootselPresence {
     /// Build the default BOOTSEL-backed presence source.
-    pub fn new_bootsel(bootsel: Peri<'static, BOOTSEL>) -> Self {
+    pub fn new_bootsel(bootsel: Peri<'static, BOOTSEL>, up_cache_window_ms: u64) -> Self {
+        #[cfg(feature = "no-touch")]
+        let _ = up_cache_window_ms;
         Self {
             button: Button::Bootsel(bootsel),
+            #[cfg(not(feature = "no-touch"))]
+            up_cache_window_ms,
+            #[cfg(not(feature = "no-touch"))]
+            last_physical_touch_ms: None,
         }
     }
 
@@ -89,7 +104,9 @@ impl BootselPresence {
     /// # Panics
     ///
     /// Panics if `pin` is out of the RP2350A range `0..=29`.
-    pub fn new_gpio(pin: u8) -> Self {
+    pub fn new_gpio(pin: u8, up_cache_window_ms: u64) -> Self {
+        #[cfg(feature = "no-touch")]
+        let _ = up_cache_window_ms;
         assert!(
             pin <= 29,
             "PRESENCE_PIN={pin} out of range 0..=29 (RP2350A GPIOs)"
@@ -99,7 +116,38 @@ impl BootselPresence {
         let input = Input::new(any, Pull::Up);
         Self {
             button: Button::Gpio(input),
+            #[cfg(not(feature = "no-touch"))]
+            up_cache_window_ms,
+            #[cfg(not(feature = "no-touch"))]
+            last_physical_touch_ms: None,
         }
+    }
+
+    #[cfg(not(feature = "no-touch"))]
+    fn cache_valid(&self, now_ms: u64) -> bool {
+        if self.up_cache_window_ms == 0 {
+            return false;
+        }
+        match self.last_physical_touch_ms {
+            Some(last) => now_ms.saturating_sub(last) <= self.up_cache_window_ms,
+            None => false,
+        }
+    }
+
+    /// Request UP with a "last physical touch" cache policy.
+    #[cfg(not(feature = "no-touch"))]
+    fn request_with_cache(&mut self) -> Outcome {
+        let now_ms = Instant::now().as_millis();
+        if self.cache_valid(now_ms) {
+            crate::led::indicate_cached_up();
+            return Outcome::Confirmed;
+        }
+
+        let result = self.wait();
+        if result == Outcome::Confirmed {
+            self.last_physical_touch_ms = Some(Instant::now().as_millis());
+        }
+        result
     }
 
     #[cfg(not(feature = "no-touch"))]
@@ -171,7 +219,7 @@ impl rsk_fido::UserPresence for BootselPresence {
     fn request(&mut self) -> rsk_fido::Presence {
         #[cfg(not(feature = "no-touch"))]
         {
-            match self.wait() {
+            match self.request_with_cache() {
                 Outcome::Confirmed => rsk_fido::Presence::Confirmed,
                 Outcome::Timeout => rsk_fido::Presence::Timeout,
                 Outcome::Cancelled => rsk_fido::Presence::Cancelled,
@@ -188,7 +236,7 @@ impl rsk_openpgp::UserPresence for BootselPresence {
     fn request(&mut self) -> rsk_openpgp::Presence {
         #[cfg(not(feature = "no-touch"))]
         {
-            match self.wait() {
+            match self.request_with_cache() {
                 Outcome::Confirmed => rsk_openpgp::Presence::Confirmed,
                 // OpenPGP UIF runs over CCID, which carries no CTAPHID_CANCEL, so
                 // Cancelled is unreachable here; treat it as a non-confirmation.
@@ -206,7 +254,7 @@ impl rsk_otp::UserPresence for BootselPresence {
     fn request(&mut self) -> rsk_otp::Presence {
         #[cfg(not(feature = "no-touch"))]
         {
-            match self.wait() {
+            match self.request_with_cache() {
                 Outcome::Confirmed => rsk_otp::Presence::Confirmed,
                 // CCID-only applet: no CTAPHID_CANCEL reaches it.
                 Outcome::Timeout | Outcome::Cancelled => rsk_otp::Presence::Timeout,
@@ -223,7 +271,7 @@ impl rsk_oath::UserPresence for BootselPresence {
     fn request(&mut self) -> rsk_oath::Presence {
         #[cfg(not(feature = "no-touch"))]
         {
-            match self.wait() {
+            match self.request_with_cache() {
                 Outcome::Confirmed => rsk_oath::Presence::Confirmed,
                 // CCID-only applet: no CTAPHID_CANCEL reaches it.
                 Outcome::Timeout | Outcome::Cancelled => rsk_oath::Presence::Timeout,

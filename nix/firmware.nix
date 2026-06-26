@@ -84,6 +84,7 @@ let
       usbPid ? envOr "USB_PID" null, # 0xHHHH raw PID override
       fwVersion ? envOr "FW_VERSION" null, # X.Y.Z reported everywhere
       xoscDelayMult ? envOr "XOSC_DELAY_MULT" null, # 1..1024 crystal settle
+      upCacheWindowSecs ? envOr "UP_CACHE_WINDOW_SECS" null, # UP cache window
       flashSize ? envOr "FLASH_SIZE" null, # bytes / 0xHEX / <n>K|M (default 4M)
       ledPin ? envOr "LED_PIN" null, # WS2812 data GPIO 0..=29 (default 16)
       presencePin ? envOr "PRESENCE_PIN" null, # BOOTSEL or GPIO 0..=29
@@ -99,6 +100,7 @@ let
         USB_PID = usbPid;
         FW_VERSION = fwVersion;
         XOSC_DELAY_MULT = if xoscDelayMult == null then null else toString xoscDelayMult;
+        UP_CACHE_WINDOW_SECS = if upCacheWindowSecs == null then null else toString upCacheWindowSecs;
         FLASH_SIZE = if flashSize == null then null else toString flashSize;
         LED_PIN = if ledPin == null then null else toString ledPin;
         PRESENCE_PIN = if presencePin == null then null else toString presencePin;

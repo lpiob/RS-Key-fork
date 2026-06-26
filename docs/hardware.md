@@ -22,14 +22,15 @@ cable are enough.
 ## Defaults and the knobs to change them
 
 The default build targets a 4 MB flash chip with the LED on GPIO16, uses BOOTSEL
-for user presence, and assumes a standard 12 MHz crystal. For a different board,
-three compile-time knobs usually cover it:
+for user presence, caches UP for 30 minutes, and assumes a standard 12 MHz
+crystal. For a different board, a few compile-time knobs usually cover it:
 
 | Knob | Default | When to change it |
 |---|---|---|
 | `FLASH_SIZE` | `4M` | A board with a different QSPI flash chip (e.g. `8M`). `build.rs` regenerates `memory.x` from it. Must be ≥ ~2 MB and ≤ 16 MB. |
 | `LED_PIN` | `16` | A board that uses GPIO16 for something else, or wires its addressable LED elsewhere (RP2350A: GPIO `0..=29`). |
 | `PRESENCE_PIN` | `bootsel` | A board with a dedicated user-presence button on a GPIO. Set a pin number (`0..=29`) for an active-low button with pull-up (e.g. `0` for GPIO0-to-GND). |
+| `UP_CACHE_WINDOW_SECS` | `1800` | A different user-presence cache policy. `0` disables caching (touch every request); any positive value is the cache window (in seconds) measured from the last physical touch only. |
 | `LED_KIND` | `ws2812` | `ws2812` (addressable RGB, default), `gpio` (plain on/off), `pimoroni` (3-pin PWM RGB), or `none` (no indicator). See [build.md](build.md). |
 | `LED_ORDER` | `rgb` | A `ws2812` board whose red and green come out swapped (blue fine): set `grb` (the WS2812B standard). The Waveshare RP2350-One is `rgb`; most other parts are `grb`. |
 | `MAX_LEDS` | `8` | A board with **more than 8** daisy-chained addressable LEDs. The buffer ceiling; the actual connected count is set at runtime ([guides/led.md](guides/led.md)). |

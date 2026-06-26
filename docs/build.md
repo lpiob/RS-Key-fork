@@ -40,6 +40,7 @@ flowchart TD
 | `USB_MANUFACTURER` / `USB_PRODUCT` | from preset | string | Raw override of the USB descriptor strings. The default is `RS-Key` / `RS-Key Security Key`; the Yubico VID instead bakes `Yubico` / `YubiKey RSK OTP+FIDO+CCID`. The project's own tools (`rsk`, `rsk-tui`) match the reader by the `RS-Key` (or `RSK`) token in the product string. |
 | `FW_VERSION` | `5.7.4` | `X.Y.Z` or `X.Y` | The firmware version reported everywhere a tool looks: management DeviceInfo (`ykman info`), FIDO getInfo, CTAPHID INIT, OATH/OTP/PIV version fields. Yubico tools gate features on it; 5.7.4 mimics a current YubiKey 5. Does **not** change the OpenPGP card version (3.4) or the USB `bcdDevice` (an internal build counter). |
 | `XOSC_DELAY_MULT` | `128` | `1..=1024` | Crystal-oscillator startup-delay multiplier ("delayed boot"). A longer settle wait is intended to harden the early-boot clock-switch window against glitch/fault injection. 128 is the embassy default. |
+| `UP_CACHE_WINDOW_SECS` | `1800` | non-negative integer | User-presence cache window in seconds (default 30 minutes). After a **physical** touch, subsequent UP requests inside this window auto-confirm with no additional press. Only a physical touch refreshes the window; cached confirmations do not extend it. Set `0` to disable caching (every UP request needs a press). |
 | `FLASH_SIZE` | `4M` | bytes, `0xHEX`, or `<n>K`/`<n>M` | External QSPI flash size. build.rs regenerates `memory.x` from it — the KV store stays a fixed 1.5 MB at the top, the code region is the rest. `4M` reproduces the checked-in layout byte-for-byte. Use this for boards with a different flash chip (e.g. `8M`); must be ≥ ~2 MB and ≤ 16 MB. |
 | `LED_PIN` | `16` | `0..=29` | The status-LED GPIO for the `ws2812` and `gpio` backends (RP2350A). Default GPIO16 is the Waveshare RP2350-One. Point it at a free GPIO on boards that use 16 for something else; the indicator simply drives whatever pin you pick. (Unused by `pimoroni`, which has fixed PWM pins, and by `none`.) |
 | `PRESENCE_PIN` | `bootsel` | `bootsel` or `0..=29` | User-presence input source. Default `bootsel` keeps the BOOTSEL hardware-button path. Set a GPIO number for a dedicated button (active-low with internal pull-up). Example: `PRESENCE_PIN=0` for a button to ground on GPIO0. |
@@ -157,8 +158,9 @@ Two caveats:
     '(builtins.getFlake (toString ./.)).lib.${builtins.currentSystem}.mkFirmware
        { name = "fw"; vidpid = "Nitro3"; fwVersion = "2.0.0"; }'
   ```
-  Knobs: `vidpid`, `usbVid`, `usbPid`, `fwVersion`, `xoscDelayMult`, `flashSize`,
-  `ledPin`, `presencePin`, `fakeMkek`, `fakeDevk` (mirroring the env vars above). As a convenience each also falls
+  Knobs: `vidpid`, `usbVid`, `usbPid`, `fwVersion`, `xoscDelayMult`,
+  `upCacheWindowSecs`, `flashSize`, `ledPin`, `presencePin`, `fakeMkek`,
+  `fakeDevk` (mirroring the env vars above). As a convenience each also falls
   back to the like-named env var, so `VIDPID=Pico nix build --impure .#firmware`
   works for a quick throwaway — but the declarative arg is the reproducible path
   and needs no `--impure`.
