@@ -134,6 +134,17 @@ impl BootselPresence {
         }
     }
 
+    /// Request a guaranteed physical touch (cache bypass), and record it as the
+    /// latest physical confirmation when successful.
+    #[cfg(not(feature = "no-touch"))]
+    fn request_uncached(&mut self) -> Outcome {
+        let result = self.wait();
+        if result == Outcome::Confirmed {
+            self.last_physical_touch_ms = Some(Instant::now().as_millis());
+        }
+        result
+    }
+
     /// Request UP with a "last physical touch" cache policy.
     #[cfg(not(feature = "no-touch"))]
     fn request_with_cache(&mut self) -> Outcome {
@@ -143,11 +154,7 @@ impl BootselPresence {
             return Outcome::Confirmed;
         }
 
-        let result = self.wait();
-        if result == Outcome::Confirmed {
-            self.last_physical_touch_ms = Some(Instant::now().as_millis());
-        }
-        result
+        self.request_uncached()
     }
 
     #[cfg(not(feature = "no-touch"))]
@@ -220,6 +227,21 @@ impl rsk_fido::UserPresence for BootselPresence {
         #[cfg(not(feature = "no-touch"))]
         {
             match self.request_with_cache() {
+                Outcome::Confirmed => rsk_fido::Presence::Confirmed,
+                Outcome::Timeout => rsk_fido::Presence::Timeout,
+                Outcome::Cancelled => rsk_fido::Presence::Cancelled,
+            }
+        }
+        #[cfg(feature = "no-touch")]
+        {
+            rsk_fido::Presence::Confirmed
+        }
+    }
+
+    fn request_physical(&mut self) -> rsk_fido::Presence {
+        #[cfg(not(feature = "no-touch"))]
+        {
+            match self.request_uncached() {
                 Outcome::Confirmed => rsk_fido::Presence::Confirmed,
                 Outcome::Timeout => rsk_fido::Presence::Timeout,
                 Outcome::Cancelled => rsk_fido::Presence::Cancelled,

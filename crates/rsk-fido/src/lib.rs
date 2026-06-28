@@ -70,6 +70,14 @@ pub enum Presence {
 /// use via [`AlwaysConfirm`].
 pub trait UserPresence {
     fn request(&mut self) -> Presence;
+
+    /// Request an explicit physical gesture, bypassing any presence cache.
+    ///
+    /// The default falls back to [`request`](Self::request), which keeps simple
+    /// test/front-end implementations source-compatible.
+    fn request_physical(&mut self) -> Presence {
+        self.request()
+    }
 }
 
 /// A [`UserPresence`] that confirms instantly — the no-button default and the
@@ -110,6 +118,17 @@ impl<S: Storage, R: Rng> Ctx<'_, S, R> {
     /// other non-confirmation (timeout, decline) with `OPERATION_DENIED`.
     pub fn require_presence(&mut self) -> Result<(), CtapError> {
         match self.presence.request() {
+            Presence::Confirmed => Ok(()),
+            Presence::Cancelled => Err(CtapError::KeepAliveCancel),
+            Presence::Timeout | Presence::Declined => Err(CtapError::OperationDenied),
+        }
+    }
+
+    /// Obtain an explicit physical touch for a CTAP2 command, bypassing any
+    /// transport/front-end cache policy when the implementation supports it.
+    /// Status mapping matches [`require_presence`](Self::require_presence).
+    pub fn require_presence_physical(&mut self) -> Result<(), CtapError> {
+        match self.presence.request_physical() {
             Presence::Confirmed => Ok(()),
             Presence::Cancelled => Err(CtapError::KeepAliveCancel),
             Presence::Timeout | Presence::Declined => Err(CtapError::OperationDenied),

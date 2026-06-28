@@ -48,13 +48,13 @@ fips-profile = []
 # Implies `strict-up`: the conformance pass was validated with a touch on every
 # assertion, so the conformance image keeps that exact behavior.
 fido-conformance = ["strict-up"]
-# Require user presence on EVERY getAssertion, OFF by default. The default build
-# honors `up:false` — the platform's silent pre-flight probe returns with no
-# touch and the UP flag clear, so a WebAuthn login (allowList credential) is a
-# SINGLE touch, matching the spec and YubiKey. With `strict-up` the button is
-# polled on every assertion including that probe, so such a login asks for TWO
-# touches (one for the probe, one for the real assertion) — a deliberately
-# stricter "every assertion needs an explicit gesture" stance. See docs/build.md.
+# Require UP on EVERY getAssertion, OFF by default. The default build honors
+# `up:false` — the platform's silent pre-flight probe returns with no touch and
+# the UP flag clear, so a WebAuthn login (allowList credential) is a SINGLE
+# touch, matching the spec and YubiKey. With `strict-up`, `up:false` still
+# requires a physical touch (cache bypass); that touch seeds the UP cache window,
+# so the subsequent assertion may be cache-confirmed. Set
+# `UP_CACHE_WINDOW_SECS=0` to force a physical touch every time. See docs/build.md.
 strict-up = []
 # Add the FIDO Conformance Tool's fixed enterprise-attestation test RPID
 # (enterprisetest.certinfra.fidoalliance.org) to the vendor-facilitated (type 1)

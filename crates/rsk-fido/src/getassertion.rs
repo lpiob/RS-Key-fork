@@ -335,9 +335,12 @@ fn get_assertion_inner<S: Storage, R: Rng>(
     out: &mut [u8],
 ) -> CtapResult {
     // User-presence decision for the whole call: honor `up:false` (the platform's
-    // silent pre-flight) unless the `strict-up` build forces a touch on every
-    // assertion. getNextAssertion reuses it via `gna.up`.
+    // silent pre-flight) unless the `strict-up` build forces UP on every
+    // assertion. getNextAssertion reuses the decision via `gna.up`.
     let want_up = cfg!(feature = "strict-up") || req.up;
+    // In strict-up, the platform's `up:false` pre-flight must still perform a
+    // real gesture (not a cache hit) so it can seed the cache window explicitly.
+    let strict_up_preflight = cfg!(feature = "strict-up") && !req.up;
     let mut best = Best::new();
     let mut scratch = [0u8; 1024];
     let mut rec = [0u8; 1024];
@@ -513,13 +516,17 @@ fn get_assertion_inner<S: Storage, R: Rng>(
     // §6.2 user presence. `up` defaults to true; the platform sets up:false for
     // its silent pre-flight (credential discovery), which a spec-compliant key
     // answers with NO touch and the UP flag clear — that is what keeps a WebAuthn
-    // login to one touch. The `strict-up` build opts out: it polls the button on
-    // every assertion, so an allowList login asks for two touches (one for the
-    // pre-flight probe, one for the real assertion). No button configured → the
-    // poll confirms instantly. A CTAPHID_CANCEL during the wait surfaces as
-    // KEEPALIVE_CANCEL.
+    // login to one touch. The `strict-up` build opts out by forcing UP even on
+    // up:false. For that pre-flight we require an explicit physical gesture
+    // (bypassing any presence cache), while other UP checks can still use the
+    // platform cache policy. No button configured → the poll confirms instantly.
+    // A CTAPHID_CANCEL during the wait surfaces as KEEPALIVE_CANCEL.
     if want_up {
-        ctx.require_presence()?;
+        if strict_up_preflight {
+            ctx.require_presence_physical()?;
+        } else {
+            ctx.require_presence()?;
+        }
     }
 
     // authData = rpIdHash | flags([UP][,UV][,ED]) | counter [| ext] — no attestedCredentialData.
@@ -1055,6 +1062,22 @@ mod tests {
         }
     }
 
+    // Simulates a warm UP cache front-end: cached checks confirm, but an explicit
+    // physical-gesture request still fails.
+    #[cfg(feature = "strict-up")]
+    struct CacheOnlyConfirm;
+
+    #[cfg(feature = "strict-up")]
+    impl crate::UserPresence for CacheOnlyConfirm {
+        fn request(&mut self) -> crate::Presence {
+            crate::Presence::Confirmed
+        }
+
+        fn request_physical(&mut self) -> crate::Presence {
+            crate::Presence::Timeout
+        }
+    }
+
     /// A getAssertion for `allow` carrying the options map `{ "up": up }`.
     fn ga_request_up(allow: &[u8], up: bool) -> std::vec::Vec<u8> {
         let mut buf = [0u8; 512];
@@ -1168,6 +1191,48 @@ mod tests {
             Err(CtapError::OperationDenied),
             "strict-up: up:false still requires a touch",
         );
+    }
+
+    #[cfg(feature = "strict-up")]
+    #[test]
+    fn strict_up_preflight_requires_physical_touch_not_cache_hit() {
+        let (mut fs, mut rng) = setup();
+        let cred_id = register_non_resident(&mut fs, &mut rng);
+
+        // strict-up + up:false must bypass cache and demand a physical gesture.
+        let mut out = [0u8; 1024];
+        let mut state = crate::FidoState::new();
+        let mut presence = CacheOnlyConfirm;
+        let mut ctx = Ctx {
+            presence: &mut presence,
+            dev: dev(),
+            fs: &mut fs,
+            rng: &mut rng,
+            state: &mut state,
+            now_ms: 20,
+        };
+        assert_eq!(
+            get_assertion(&mut ctx, &ga_request_up(&cred_id, false), &mut out),
+            Err(CtapError::OperationDenied),
+            "strict-up pre-flight must require a physical gesture",
+        );
+
+        // The real assertion (up:true) can still use cached/default presence.
+        let mut out2 = [0u8; 1024];
+        let mut state2 = crate::FidoState::new();
+        let mut presence2 = CacheOnlyConfirm;
+        let mut ctx2 = Ctx {
+            presence: &mut presence2,
+            dev: dev(),
+            fs: &mut fs,
+            rng: &mut rng,
+            state: &mut state2,
+            now_ms: 30,
+        };
+        let n = get_assertion(&mut ctx2, &ga_request_up(&cred_id, true), &mut out2)
+            .expect("up:true may use cached/default presence");
+        let ad = assertion_auth_data(&out2[..n]);
+        assert_eq!(ad[32] & FLAG_UP, FLAG_UP, "up:true must set the UP flag");
     }
 
     #[test]
